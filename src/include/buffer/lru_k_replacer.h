@@ -27,14 +27,34 @@ namespace bustub {
 enum class AccessType { Unknown = 0, Lookup, Scan, Index };
 
 class LRUKNode {
+ public:
+  LRUKNode() = default;
+  explicit LRUKNode(frame_id_t fid, size_t k) : k_(k), fid_(fid) {}
+
+  auto GetHistory() const -> const std::list<size_t> & { return history_; }
+  auto GetFid() const -> frame_id_t { return fid_; }
+  auto IsEvictable() const -> bool { return is_evictable_; }
+  void SetEvictable(bool set_evictable) { is_evictable_ = set_evictable; }
+  void AddHistory(size_t timestamp) {
+    history_.push_front(timestamp);
+    if (history_.size() > k_) {
+      history_.pop_back();
+    }
+  }
+  auto GetKDistance(size_t current_timestamp) const -> size_t {
+    if (history_.size() < k_) {
+      return std::numeric_limits<size_t>::max();
+    }
+    return current_timestamp - history_.back();
+  }
+  auto GetEarliestTimestamp() const -> size_t { return history_.back(); }
+
  private:
   /** History of last seen K timestamps of this page. Least recent timestamp stored in front. */
-  // Remove maybe_unused if you start using them. Feel free to change the member variables as you want.
-
-  [[maybe_unused]] std::list<size_t> history_;
-  [[maybe_unused]] size_t k_;
-  [[maybe_unused]] frame_id_t fid_;
-  [[maybe_unused]] bool is_evictable_{false};
+  std::list<size_t> history_;
+  size_t k_;
+  frame_id_t fid_;
+  bool is_evictable_{false};
 };
 
 /**

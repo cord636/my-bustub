@@ -89,6 +89,11 @@ class FrameHeader {
   std::vector<char> data_;
 
   /**
+   * @brief The page ID currently held in this frame.
+   */
+  page_id_t page_id_{INVALID_PAGE_ID};
+
+  /**
    * TODO(P1): You may add any fields or helper functions under here that you think are necessary.
    *
    * One potential optimization you could make is storing an optional page ID of the page that the `FrameHeader` is
