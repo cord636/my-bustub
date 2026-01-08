@@ -12,8 +12,11 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <memory>
+#include <queue>
 #include <utility>
 #include <vector>
 #include "common/config.h"
@@ -29,18 +32,59 @@ namespace bustub {
  * Page to hold the intermediate data for external merge sort.
  *
  * Only fixed-length data will be supported in Fall 2024.
+ *
+ * Page layout:
+ * | num_tuples (4 bytes) | tuple_size (4 bytes) | tuple_1 | tuple_2 | ... | tuple_n |
+ *
+ * Each tuple is stored with format:
+ * | tuple_data (tuple_size bytes) |
+ *
+ * For fixed-length data, tuple_size = schema.GetInlinedStorageSize()
  */
 class SortPage {
  public:
-  /**
-   * TODO: Define and implement the methods for reading data from and writing data to the sort
-   * page. Feel free to add other helper methods.
-   */
+  /** Initialize the sort page with the given tuple size */
+  void Init(uint32_t tuple_size) {
+    num_tuples_ = 0;
+    tuple_size_ = tuple_size;
+  }
+
+  /** Get the number of tuples in the page */
+  auto GetNumTuples() const -> uint32_t { return num_tuples_; }
+
+  /** Get the tuple size */
+  auto GetTupleSize() const -> uint32_t { return tuple_size_; }
+
+  /** Check if there is space for another tuple */
+  auto HasSpace() const -> bool {
+    uint32_t header_size = sizeof(uint32_t) * 2;  // num_tuples + tuple_size
+    uint32_t used = header_size + num_tuples_ * tuple_size_;
+    return (used + tuple_size_) <= BUSTUB_PAGE_SIZE;
+  }
+
+  /** Write a tuple to the page. Returns true if successful. */
+  auto WriteTuple(const Tuple &tuple) -> bool {
+    if (!HasSpace()) {
+      return false;
+    }
+    // data_ starts right after the header (num_tuples_ and tuple_size_)
+    char *dest = data_ + num_tuples_ * tuple_size_;
+    memcpy(dest, tuple.GetData(), tuple.GetLength());
+    num_tuples_++;
+    return true;
+  }
+
+  /** Read a tuple from the page at the given index */
+  auto ReadTuple(uint32_t index, const Schema *schema) const -> Tuple {
+    // data_ starts right after the header (num_tuples_ and tuple_size_)
+    const char *src = data_ + index * tuple_size_;
+    return {RID{}, src, tuple_size_};
+  }
+
  private:
-  /**
-   * TODO: Define the private members. You may want to have some necessary metadata for
-   * the sort page before the start of the actual data.
-   */
+  uint32_t num_tuples_;
+  uint32_t tuple_size_;
+  char data_[BUSTUB_PAGE_SIZE - sizeof(uint32_t) * 2];
 };
 
 /**
@@ -51,7 +95,8 @@ class SortPage {
 class MergeSortRun {
  public:
   MergeSortRun() = default;
-  MergeSortRun(std::vector<page_id_t> pages, BufferPoolManager *bpm) : pages_(std::move(pages)), bpm_(bpm) {}
+  MergeSortRun(std::vector<page_id_t> pages, BufferPoolManager *bpm, const Schema *schema)
+      : pages_(std::move(pages)), bpm_(bpm), schema_(schema) {}
 
   auto GetPageCount() -> size_t { return pages_.size(); }
 
@@ -65,60 +110,71 @@ class MergeSortRun {
     /**
      * Advance the iterator to the next tuple. If the current sort page is exhausted, move to the
      * next sort page.
-     *
-     * TODO: Implement this method.
      */
-    auto operator++() -> Iterator & { return *this; }
+    auto operator++() -> Iterator & {
+      tuple_idx_++;
+      // Check if we need to move to the next page
+      if (run_ != nullptr && page_idx_ < run_->pages_.size()) {
+        auto guard = run_->bpm_->ReadPage(run_->pages_[page_idx_]);
+        auto *page = guard.As<SortPage>();
+        if (tuple_idx_ >= page->GetNumTuples()) {
+          // Move to next page
+          page_idx_++;
+          tuple_idx_ = 0;
+        }
+      }
+      return *this;
+    }
 
     /**
      * Dereference the iterator to get the current tuple in the sorted run that the iterator is
      * pointing to.
-     *
-     * TODO: Implement this method.
      */
-    auto operator*() -> Tuple { return {}; }
+    auto operator*() -> Tuple {
+      if (run_ == nullptr || page_idx_ >= run_->pages_.size()) {
+        return {};
+      }
+      auto guard = run_->bpm_->ReadPage(run_->pages_[page_idx_]);
+      auto *page = guard.As<SortPage>();
+      return page->ReadTuple(tuple_idx_, run_->schema_);
+    }
 
     /**
      * Checks whether two iterators are pointing to the same tuple in the same sorted run.
-     *
-     * TODO: Implement this method.
      */
-    auto operator==(const Iterator &other) const -> bool { return false; }
+    auto operator==(const Iterator &other) const -> bool {
+      return run_ == other.run_ && page_idx_ == other.page_idx_ && tuple_idx_ == other.tuple_idx_;
+    }
 
     /**
      * Checks whether two iterators are pointing to different tuples in a sorted run or iterating
      * on different sorted runs.
-     *
-     * TODO: Implement this method.
      */
-    auto operator!=(const Iterator &other) const -> bool { return false; }
+    auto operator!=(const Iterator &other) const -> bool { return !(*this == other); }
 
    private:
-    explicit Iterator(const MergeSortRun *run) : run_(run) {}
+    explicit Iterator(const MergeSortRun *run, size_t page_idx, uint32_t tuple_idx)
+        : run_(run), page_idx_(page_idx), tuple_idx_(tuple_idx) {}
 
     /** The sorted run that the iterator is iterating on. */
-    [[maybe_unused]] const MergeSortRun *run_;
+    const MergeSortRun *run_{nullptr};
 
-    /**
-     * TODO: Add your own private members here. You may want something to record your current
-     * position in the sorted run. Also feel free to add additional constructors to initialize
-     * your private members.
-     */
+    /** Current page index in the run */
+    size_t page_idx_{0};
+
+    /** Current tuple index within the page */
+    uint32_t tuple_idx_{0};
   };
 
   /**
    * Get an iterator pointing to the beginning of the sorted run, i.e. the first tuple.
-   *
-   * TODO: Implement this method.
    */
-  auto Begin() -> Iterator { return {}; }
+  auto Begin() -> Iterator { return Iterator(this, 0, 0); }
 
   /**
    * Get an iterator pointing to the end of the sorted run, i.e. the position after the last tuple.
-   *
-   * TODO: Implement this method.
    */
-  auto End() -> Iterator { return {}; }
+  auto End() -> Iterator { return Iterator(this, pages_.size(), 0); }
 
  private:
   /** The page IDs of the sort pages that store the sorted tuples. */
@@ -127,7 +183,9 @@ class MergeSortRun {
    * The buffer pool manager used to read sort pages. The buffer pool manager is responsible for
    * deleting the sort pages when they are no longer needed.
    */
-  [[maybe_unused]] BufferPoolManager *bpm_;
+  BufferPoolManager *bpm_;
+  /** The schema of tuples in this run */
+  const Schema *schema_;
 };
 
 /**
@@ -156,13 +214,38 @@ class ExternalMergeSortExecutor : public AbstractExecutor {
   auto GetOutputSchema() const -> const Schema & override { return plan_->OutputSchema(); }
 
  private:
+  /**
+   * Create a sorted run from a vector of SortEntries, writing to disk pages.
+   */
+  auto CreateSortedRun(std::vector<SortEntry> &entries) -> MergeSortRun;
+
+  /**
+   * Merge K sorted runs into one sorted run.
+   */
+  auto MergeRuns(std::vector<MergeSortRun> &runs) -> MergeSortRun;
+
+  /**
+   * Delete pages used by a sorted run.
+   */
+  void DeleteRun(MergeSortRun &run);
+
   /** The sort plan node to be executed */
   const SortPlanNode *plan_;
 
   /** Compares tuples based on the order-bys */
   TupleComparator cmp_;
 
-  /** TODO: You will want to add your own private members here. */
+  /** The child executor to obtain data from */
+  std::unique_ptr<AbstractExecutor> child_executor_;
+
+  /** The final sorted run */
+  MergeSortRun final_run_;
+
+  /** Iterator for the final sorted run */
+  MergeSortRun::Iterator result_iter_;
+
+  /** Iterator end for the final sorted run */
+  MergeSortRun::Iterator result_end_;
 };
 
 }  // namespace bustub

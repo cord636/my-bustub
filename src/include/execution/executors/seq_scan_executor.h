@@ -12,11 +12,13 @@
 
 #pragma once
 
+#include <memory>
 #include <vector>
 
 #include "execution/executor_context.h"
 #include "execution/executors/abstract_executor.h"
 #include "execution/plans/seq_scan_plan.h"
+#include "storage/table/table_heap.h"
 #include "storage/table/tuple.h"
 
 namespace bustub {
@@ -50,5 +52,14 @@ class SeqScanExecutor : public AbstractExecutor {
  private:
   /** The sequential scan plan node to be executed */
   const SeqScanPlanNode *plan_;
+
+  /** The table heap to iterate over */
+  TableHeap *table_heap_{nullptr};
+
+  /** The table iterator */
+  std::unique_ptr<TableIterator> table_iter_{nullptr};
+
+  /** The table info */
+  std::shared_ptr<TableInfo> table_info_{nullptr};
 };
 }  // namespace bustub

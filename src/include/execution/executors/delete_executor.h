@@ -61,5 +61,11 @@ class DeleteExecutor : public AbstractExecutor {
 
   /** The child executor from which RIDs for deleted tuples are pulled */
   std::unique_ptr<AbstractExecutor> child_executor_;
+
+  /** Whether the delete has been executed */
+  bool is_done_{false};
+
+  /** The table info */
+  std::shared_ptr<TableInfo> table_info_{nullptr};
 };
 }  // namespace bustub

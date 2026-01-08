@@ -26,6 +26,28 @@ INDEX_TEMPLATE_ARGUMENTS
 INDEXITERATOR_TYPE::~IndexIterator() = default;  // NOLINT
 
 INDEX_TEMPLATE_ARGUMENTS
+INDEXITERATOR_TYPE::IndexIterator(IndexIterator &&other) noexcept
+    : bpm_(other.bpm_), page_id_(other.page_id_), index_(other.index_), guard_(std::move(other.guard_)) {
+  other.bpm_ = nullptr;
+  other.page_id_ = INVALID_PAGE_ID;
+  other.index_ = 0;
+}
+
+INDEX_TEMPLATE_ARGUMENTS
+auto INDEXITERATOR_TYPE::operator=(IndexIterator &&other) noexcept -> IndexIterator & {
+  if (this != &other) {
+    bpm_ = other.bpm_;
+    page_id_ = other.page_id_;
+    index_ = other.index_;
+    guard_ = std::move(other.guard_);
+    other.bpm_ = nullptr;
+    other.page_id_ = INVALID_PAGE_ID;
+    other.index_ = 0;
+  }
+  return *this;
+}
+
+INDEX_TEMPLATE_ARGUMENTS
 auto INDEXITERATOR_TYPE::IsEnd() -> bool { return page_id_ == INVALID_PAGE_ID; }
 
 INDEX_TEMPLATE_ARGUMENTS

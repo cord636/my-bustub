@@ -12,12 +12,15 @@
 
 #pragma once
 
+#include <memory>
+#include <optional>
 #include <vector>
 
 #include "common/rid.h"
 #include "execution/executor_context.h"
 #include "execution/executors/abstract_executor.h"
 #include "execution/plans/index_scan_plan.h"
+#include "storage/index/b_plus_tree_index.h"
 #include "storage/table/tuple.h"
 
 namespace bustub {
@@ -44,5 +47,26 @@ class IndexScanExecutor : public AbstractExecutor {
  private:
   /** The index scan plan node to be executed. */
   const IndexScanPlanNode *plan_;
+
+  /** The table info */
+  std::shared_ptr<TableInfo> table_info_{nullptr};
+
+  /** The index info */
+  std::shared_ptr<IndexInfo> index_info_{nullptr};
+
+  /** The b-plus tree index */
+  BPlusTreeIndexForTwoIntegerColumn *tree_{nullptr};
+
+  /** The b-plus tree iterator for ordered scan */
+  std::optional<BPlusTreeIndexIteratorForTwoIntegerColumn> tree_iter_;
+
+  /** The RIDs for point lookup */
+  std::vector<RID> rids_;
+
+  /** The current position in the RIDs vector for point lookup */
+  size_t rid_idx_{0};
+
+  /** Whether we are doing point lookup or ordered scan */
+  bool is_point_lookup_{false};
 };
 }  // namespace bustub

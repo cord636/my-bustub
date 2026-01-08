@@ -72,12 +72,53 @@ class SimpleAggregationHashTable {
    */
   void CombineAggregateValues(AggregateValue *result, const AggregateValue &input) {
     for (uint32_t i = 0; i < agg_exprs_.size(); i++) {
+      auto &result_val = result->aggregates_[i];
+      const auto &input_val = input.aggregates_[i];
+
       switch (agg_types_[i]) {
         case AggregationType::CountStarAggregate:
+          // COUNT(*) counts all rows, including NULL
+          result_val = result_val.Add(ValueFactory::GetIntegerValue(1));
+          break;
         case AggregationType::CountAggregate:
+          // COUNT(column) skips NULL values
+          if (!input_val.IsNull()) {
+            if (result_val.IsNull()) {
+              result_val = ValueFactory::GetIntegerValue(1);
+            } else {
+              result_val = result_val.Add(ValueFactory::GetIntegerValue(1));
+            }
+          }
+          break;
         case AggregationType::SumAggregate:
+          // SUM skips NULL values
+          if (!input_val.IsNull()) {
+            if (result_val.IsNull()) {
+              result_val = input_val;
+            } else {
+              result_val = result_val.Add(input_val);
+            }
+          }
+          break;
         case AggregationType::MinAggregate:
+          // MIN skips NULL values
+          if (!input_val.IsNull()) {
+            if (result_val.IsNull()) {
+              result_val = input_val;
+            } else {
+              result_val = result_val.CompareLessThan(input_val) == CmpBool::CmpTrue ? result_val : input_val;
+            }
+          }
+          break;
         case AggregationType::MaxAggregate:
+          // MAX skips NULL values
+          if (!input_val.IsNull()) {
+            if (result_val.IsNull()) {
+              result_val = input_val;
+            } else {
+              result_val = result_val.CompareGreaterThan(input_val) == CmpBool::CmpTrue ? result_val : input_val;
+            }
+          }
           break;
       }
     }
@@ -203,9 +244,15 @@ class AggregationExecutor : public AbstractExecutor {
   std::unique_ptr<AbstractExecutor> child_executor_;
 
   /** Simple aggregation hash table */
-  // TODO(Student): Uncomment SimpleAggregationHashTable aht_;
+  SimpleAggregationHashTable aht_;
 
   /** Simple aggregation hash table iterator */
-  // TODO(Student): Uncomment SimpleAggregationHashTable::Iterator aht_iterator_;
+  SimpleAggregationHashTable::Iterator aht_iterator_;
+
+  /** Flag to indicate if there are no groups in the result (empty table case) */
+  bool is_empty_{false};
+
+  /** Flag to indicate if we've already emitted the empty table result */
+  bool empty_emitted_{false};
 };
 }  // namespace bustub

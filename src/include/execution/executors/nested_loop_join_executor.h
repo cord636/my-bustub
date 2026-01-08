@@ -14,6 +14,7 @@
 
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "execution/executor_context.h"
 #include "execution/executors/abstract_executor.h"
@@ -55,6 +56,24 @@ class NestedLoopJoinExecutor : public AbstractExecutor {
  private:
   /** The NestedLoopJoin plan node to be executed. */
   const NestedLoopJoinPlanNode *plan_;
+
+  /** Left child executor */
+  std::unique_ptr<AbstractExecutor> left_executor_;
+
+  /** Right child executor */
+  std::unique_ptr<AbstractExecutor> right_executor_;
+
+  /** Current left tuple */
+  Tuple left_tuple_;
+
+  /** RID of current left tuple */
+  RID left_rid_;
+
+  /** Flag indicating if we have a valid left tuple */
+  bool has_left_tuple_{false};
+
+  /** Flag indicating if we've found a match for the current left tuple (for LEFT JOIN) */
+  bool left_matched_{false};
 };
 
 }  // namespace bustub
