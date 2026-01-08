@@ -141,6 +141,16 @@ class BPlusTree {
    */
   auto ToPrintableBPlusTree(page_id_t root_id) -> PrintableBPlusTree;
 
+  /**
+   * @brief Helper function to insert a key-value pair into parent after split
+   */
+  void InsertIntoParent(Context &ctx, WritePageGuard &left_guard, const KeyType &key, WritePageGuard &right_guard);
+
+  /**
+   * @brief Helper function to coalesce or redistribute after deletion
+   */
+  void CoalesceOrRedistribute(Context &ctx, WritePageGuard &node_guard);
+
   // member variable
   std::string index_name_;
   BufferPoolManager *bpm_;

@@ -110,6 +110,146 @@ class BPlusTreeInternalPage : public BPlusTreePage {
   KeyType key_array_[INTERNAL_PAGE_SLOT_CNT];
   ValueType page_id_array_[INTERNAL_PAGE_SLOT_CNT];
   // (Fall 2024) Feel free to add more fields and helper functions below if needed
+
+ public:
+  /**
+   * @brief Set the value at the given index
+   * @param index The index to set
+   * @param value The value to set
+   */
+  void SetValueAt(int index, const ValueType &value) { page_id_array_[index] = value; }
+
+  /**
+   * @brief Binary search to find the child page that may contain the given key
+   * @param key The key to search for
+   * @param comparator The comparator to use
+   * @return The index of the child page pointer
+   */
+  auto Lookup(const KeyType &key, const KeyComparator &comparator) const -> int {
+    // Binary search in keys[1..size-1] to find the first key > input key
+    // Return the index of the child pointer
+    int left = 1;
+    int right = GetSize();
+    while (left < right) {
+      int mid = left + (right - left) / 2;
+      if (comparator(key_array_[mid], key) <= 0) {
+        left = mid + 1;
+      } else {
+        right = mid;
+      }
+    }
+    return left - 1;
+  }
+
+  /**
+   * @brief Insert a new key-value pair at the given index (shift elements right)
+   */
+  void InsertAt(int index, const KeyType &key, const ValueType &value) {
+    for (int i = GetSize(); i > index; --i) {
+      key_array_[i] = key_array_[i - 1];
+      page_id_array_[i] = page_id_array_[i - 1];
+    }
+    key_array_[index] = key;
+    page_id_array_[index] = value;
+    ChangeSizeBy(1);
+  }
+
+  /**
+   * @brief Remove the key-value pair at the given index (shift elements left)
+   */
+  void RemoveAt(int index) {
+    for (int i = index; i < GetSize() - 1; ++i) {
+      key_array_[i] = key_array_[i + 1];
+      page_id_array_[i] = page_id_array_[i + 1];
+    }
+    ChangeSizeBy(-1);
+  }
+
+  /**
+   * @brief Insert a key-value pair into the internal page in sorted order
+   */
+  void Insert(const KeyType &key, const ValueType &value, const KeyComparator &comparator) {
+    // Binary search for insertion position (start from index 1)
+    int left = 1;
+    int right = GetSize();
+    while (left < right) {
+      int mid = left + (right - left) / 2;
+      if (comparator(key_array_[mid], key) < 0) {
+        left = mid + 1;
+      } else {
+        right = mid;
+      }
+    }
+    InsertAt(left, key, value);
+  }
+
+  /**
+   * @brief Move half of the key-value pairs to a new page (for split)
+   * Note: The first key of the recipient (at index 0) will be the push-up key
+   * @param recipient The new page to move data to
+   */
+  void MoveHalfTo(BPlusTreeInternalPage *recipient) {
+    int start = GetSize() / 2;
+    int count = GetSize() - start;
+    // Copy from current page to recipient
+    // The key at 'start' will become the push-up key, stored at index 0 of recipient
+    for (int i = 0; i < count; ++i) {
+      recipient->key_array_[i] = key_array_[start + i];
+      recipient->page_id_array_[i] = page_id_array_[start + i];
+    }
+    recipient->SetSize(count);
+    SetSize(start);
+  }
+
+  /**
+   * @brief Move all key-value pairs to the end of another page (for merge)
+   */
+  void MoveAllTo(BPlusTreeInternalPage *recipient, const KeyType &middle_key) {
+    int start = recipient->GetSize();
+    // Set the first key (which was invalid) to the middle key from parent
+    recipient->key_array_[start] = middle_key;
+    recipient->page_id_array_[start] = page_id_array_[0];
+    for (int i = 1; i < GetSize(); ++i) {
+      recipient->key_array_[start + i] = key_array_[i];
+      recipient->page_id_array_[start + i] = page_id_array_[i];
+    }
+    recipient->ChangeSizeBy(GetSize());
+    SetSize(0);
+  }
+
+  /**
+   * @brief Move the first key-value pair to the end of another page (redistribute)
+   */
+  void MoveFirstToEndOf(BPlusTreeInternalPage *recipient, const KeyType &middle_key) {
+    int end_index = recipient->GetSize();
+    recipient->key_array_[end_index] = middle_key;
+    recipient->page_id_array_[end_index] = page_id_array_[0];
+    recipient->ChangeSizeBy(1);
+    RemoveAt(0);
+  }
+
+  /**
+   * @brief Move the last key-value pair to the front of another page (redistribute)
+   * When redistributing from left sibling to right node:
+   * - The sibling's last child pointer goes to node's first child (page_id_array_[0])
+   * - The middle_key from parent goes to node's key_array_[1] (becomes new first valid key)
+   * - Sibling's last key will be returned to caller to update parent's separator
+   */
+  void MoveLastToFrontOf(BPlusTreeInternalPage *recipient, const KeyType &middle_key) {
+    int last_index = GetSize() - 1;
+    // Shift all elements in recipient to the right
+    for (int i = recipient->GetSize(); i > 0; --i) {
+      recipient->key_array_[i] = recipient->key_array_[i - 1];
+      recipient->page_id_array_[i] = recipient->page_id_array_[i - 1];
+    }
+    // The old parent separator becomes the first valid key in recipient (index 1)
+    recipient->key_array_[1] = middle_key;
+    // The sibling's last child becomes recipient's first child
+    recipient->page_id_array_[0] = page_id_array_[last_index];
+    recipient->ChangeSizeBy(1);
+    // Remove the last entry from this page (decrease size, key at last_index is no longer valid)
+    ChangeSizeBy(-1);
+  }
 };
 
 }  // namespace bustub

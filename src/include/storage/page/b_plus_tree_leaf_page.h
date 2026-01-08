@@ -96,6 +96,158 @@ class BPlusTreeLeafPage : public BPlusTreePage {
   KeyType key_array_[LEAF_PAGE_SLOT_CNT];
   ValueType rid_array_[LEAF_PAGE_SLOT_CNT];
   // (Fall 2024) Feel free to add more fields and helper functions below if needed
+
+ public:
+  /**
+   * @brief Get the value (RID) at the given index
+   */
+  auto ValueAt(int index) const -> ValueType { return rid_array_[index]; }
+
+  /**
+   * @brief Set the key at the given index
+   */
+  void SetKeyAt(int index, const KeyType &key) { key_array_[index] = key; }
+
+  /**
+   * @brief Set the value at the given index
+   */
+  void SetValueAt(int index, const ValueType &value) { rid_array_[index] = value; }
+
+  /**
+   * @brief Binary search to find the index of a key
+   * @return The index of the key, or the index where the key should be inserted
+   */
+  auto KeyIndex(const KeyType &key, const KeyComparator &comparator) const -> int {
+    int left = 0;
+    int right = GetSize();
+    while (left < right) {
+      int mid = left + (right - left) / 2;
+      if (comparator(key_array_[mid], key) < 0) {
+        left = mid + 1;
+      } else {
+        right = mid;
+      }
+    }
+    return left;
+  }
+
+  /**
+   * @brief Lookup the value associated with the given key
+   * @return true if key exists, false otherwise
+   */
+  auto Lookup(const KeyType &key, ValueType *value, const KeyComparator &comparator) const -> bool {
+    int index = KeyIndex(key, comparator);
+    if (index < GetSize() && comparator(key_array_[index], key) == 0) {
+      *value = rid_array_[index];
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * @brief Insert a key-value pair into the leaf page at the given index
+   */
+  void InsertAt(int index, const KeyType &key, const ValueType &value) {
+    for (int i = GetSize(); i > index; --i) {
+      key_array_[i] = key_array_[i - 1];
+      rid_array_[i] = rid_array_[i - 1];
+    }
+    key_array_[index] = key;
+    rid_array_[index] = value;
+    ChangeSizeBy(1);
+  }
+
+  /**
+   * @brief Insert a key-value pair into the leaf page in sorted order
+   * @return true if inserted successfully, false if key already exists
+   */
+  auto Insert(const KeyType &key, const ValueType &value, const KeyComparator &comparator) -> bool {
+    int index = KeyIndex(key, comparator);
+    // Check for duplicate key
+    if (index < GetSize() && comparator(key_array_[index], key) == 0) {
+      return false;
+    }
+    InsertAt(index, key, value);
+    return true;
+  }
+
+  /**
+   * @brief Remove the key-value pair at the given index
+   */
+  void RemoveAt(int index) {
+    for (int i = index; i < GetSize() - 1; ++i) {
+      key_array_[i] = key_array_[i + 1];
+      rid_array_[i] = rid_array_[i + 1];
+    }
+    ChangeSizeBy(-1);
+  }
+
+  /**
+   * @brief Remove a key from the leaf page
+   * @return true if removed successfully, false if key doesn't exist
+   */
+  auto Remove(const KeyType &key, const KeyComparator &comparator) -> bool {
+    int index = KeyIndex(key, comparator);
+    if (index >= GetSize() || comparator(key_array_[index], key) != 0) {
+      return false;
+    }
+    RemoveAt(index);
+    return true;
+  }
+
+  /**
+   * @brief Move half of the key-value pairs to a new page (for split)
+   */
+  void MoveHalfTo(BPlusTreeLeafPage *recipient) {
+    int start = GetSize() / 2;
+    int count = GetSize() - start;
+    for (int i = 0; i < count; ++i) {
+      recipient->key_array_[i] = key_array_[start + i];
+      recipient->rid_array_[i] = rid_array_[start + i];
+    }
+    recipient->SetSize(count);
+    SetSize(start);
+  }
+
+  /**
+   * @brief Move all key-value pairs to the end of another page (for merge)
+   */
+  void MoveAllTo(BPlusTreeLeafPage *recipient) {
+    int start = recipient->GetSize();
+    for (int i = 0; i < GetSize(); ++i) {
+      recipient->key_array_[start + i] = key_array_[i];
+      recipient->rid_array_[start + i] = rid_array_[i];
+    }
+    recipient->ChangeSizeBy(GetSize());
+    SetSize(0);
+  }
+
+  /**
+   * @brief Move the first key-value pair to the end of another page (redistribute)
+   */
+  void MoveFirstToEndOf(BPlusTreeLeafPage *recipient) {
+    int end_index = recipient->GetSize();
+    recipient->key_array_[end_index] = key_array_[0];
+    recipient->rid_array_[end_index] = rid_array_[0];
+    recipient->ChangeSizeBy(1);
+    RemoveAt(0);
+  }
+
+  /**
+   * @brief Move the last key-value pair to the front of another page (redistribute)
+   */
+  void MoveLastToFrontOf(BPlusTreeLeafPage *recipient) {
+    int last_index = GetSize() - 1;
+    recipient->InsertAt(0, key_array_[last_index], rid_array_[last_index]);
+    ChangeSizeBy(-1);
+  }
+
+  /**
+   * @brief Get key-value pair at index (for iterator)
+   */
+  auto GetItem(int index) const -> std::pair<const KeyType &, const ValueType &> {
+    return {key_array_[index], rid_array_[index]};
+  }
 };
 
 }  // namespace bustub

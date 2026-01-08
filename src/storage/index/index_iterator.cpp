@@ -15,18 +15,47 @@ INDEX_TEMPLATE_ARGUMENTS
 INDEXITERATOR_TYPE::IndexIterator() = default;
 
 INDEX_TEMPLATE_ARGUMENTS
-INDEXITERATOR_TYPE::~IndexIterator() = default;  // NOLINT
-
-INDEX_TEMPLATE_ARGUMENTS
-auto INDEXITERATOR_TYPE::IsEnd() -> bool { throw std::runtime_error("unimplemented"); }
-
-INDEX_TEMPLATE_ARGUMENTS
-auto INDEXITERATOR_TYPE::operator*() -> std::pair<const KeyType &, const ValueType &> {
-  throw std::runtime_error("unimplemented");
+INDEXITERATOR_TYPE::IndexIterator(BufferPoolManager *bpm, page_id_t page_id, int index)
+    : bpm_(bpm), page_id_(page_id), index_(index) {
+  if (page_id_ != INVALID_PAGE_ID) {
+    guard_ = bpm_->ReadPage(page_id_);
+  }
 }
 
 INDEX_TEMPLATE_ARGUMENTS
-auto INDEXITERATOR_TYPE::operator++() -> INDEXITERATOR_TYPE & { throw std::runtime_error("unimplemented"); }
+INDEXITERATOR_TYPE::~IndexIterator() = default;  // NOLINT
+
+INDEX_TEMPLATE_ARGUMENTS
+auto INDEXITERATOR_TYPE::IsEnd() -> bool { return page_id_ == INVALID_PAGE_ID; }
+
+INDEX_TEMPLATE_ARGUMENTS
+auto INDEXITERATOR_TYPE::operator*() -> std::pair<const KeyType &, const ValueType &> {
+  auto leaf_page = guard_.As<LeafPage>();
+  return leaf_page->GetItem(index_);
+}
+
+INDEX_TEMPLATE_ARGUMENTS
+auto INDEXITERATOR_TYPE::operator++() -> INDEXITERATOR_TYPE & {
+  auto leaf_page = guard_.As<LeafPage>();
+  index_++;
+
+  if (index_ >= leaf_page->GetSize()) {
+    // Move to next leaf page
+    page_id_t next_page_id = leaf_page->GetNextPageId();
+    guard_.Drop();
+
+    if (next_page_id == INVALID_PAGE_ID) {
+      page_id_ = INVALID_PAGE_ID;
+      index_ = 0;
+    } else {
+      page_id_ = next_page_id;
+      index_ = 0;
+      guard_ = bpm_->ReadPage(page_id_);
+    }
+  }
+
+  return *this;
+}
 
 template class IndexIterator<GenericKey<4>, RID, GenericComparator<4>>;
 
