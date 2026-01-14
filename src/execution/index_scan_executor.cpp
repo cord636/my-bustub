@@ -10,6 +10,8 @@
 //
 //===----------------------------------------------------------------------===//
 #include "execution/executors/index_scan_executor.h"
+#include "concurrency/transaction_manager.h"
+#include "execution/execution_common.h"
 
 namespace bustub {
 IndexScanExecutor::IndexScanExecutor(ExecutorContext *exec_ctx, const IndexScanPlanNode *plan)
@@ -49,27 +51,44 @@ void IndexScanExecutor::Init() {
 }
 
 auto IndexScanExecutor::Next(Tuple *tuple, RID *rid) -> bool {
+  auto txn = exec_ctx_->GetTransaction();
+  auto txn_mgr = exec_ctx_->GetTransactionManager();
+
   if (is_point_lookup_) {
-    // Point lookup mode
+    // Point lookup mode with MVCC support
     while (rid_idx_ < rids_.size()) {
       auto current_rid = rids_[rid_idx_++];
 
       // Fetch the tuple from the table
       auto [meta, current_tuple] = table_info_->table_->GetTuple(current_rid);
 
-      // Skip deleted tuples
-      if (meta.is_deleted_) {
+      // Get undo link for this tuple
+      auto undo_link = txn_mgr->GetUndoLink(current_rid);
+
+      // MVCC: Collect undo logs to reconstruct the tuple visible to this transaction
+      auto undo_logs_opt = CollectUndoLogs(current_rid, meta, current_tuple, undo_link, txn, txn_mgr);
+
+      if (!undo_logs_opt.has_value()) {
+        // Tuple did not exist at transaction's read timestamp
         continue;
       }
 
-      *tuple = current_tuple;
+      // Reconstruct the tuple
+      auto result = ReconstructTuple(&table_info_->schema_, current_tuple, meta, *undo_logs_opt);
+
+      if (!result.has_value()) {
+        // Tuple was deleted at transaction's read timestamp
+        continue;
+      }
+
+      *tuple = result.value();
       *rid = current_rid;
       return true;
     }
     return false;
   }
 
-  // Ordered scan mode
+  // Ordered scan mode with MVCC support
   while (tree_iter_.has_value() && !tree_iter_->IsEnd()) {
     auto current_rid = (*(*tree_iter_)).second;
     ++(*tree_iter_);
@@ -77,20 +96,36 @@ auto IndexScanExecutor::Next(Tuple *tuple, RID *rid) -> bool {
     // Fetch the tuple from the table
     auto [meta, current_tuple] = table_info_->table_->GetTuple(current_rid);
 
-    // Skip deleted tuples
-    if (meta.is_deleted_) {
+    // Get undo link for this tuple
+    auto undo_link = txn_mgr->GetUndoLink(current_rid);
+
+    // MVCC: Collect undo logs to reconstruct the tuple visible to this transaction
+    auto undo_logs_opt = CollectUndoLogs(current_rid, meta, current_tuple, undo_link, txn, txn_mgr);
+
+    if (!undo_logs_opt.has_value()) {
+      // Tuple did not exist at transaction's read timestamp
       continue;
     }
 
+    // Reconstruct the tuple
+    auto result = ReconstructTuple(&table_info_->schema_, current_tuple, meta, *undo_logs_opt);
+
+    if (!result.has_value()) {
+      // Tuple was deleted at transaction's read timestamp
+      continue;
+    }
+
+    auto visible_tuple = result.value();
+
     // Apply filter predicate if present
     if (plan_->filter_predicate_ != nullptr) {
-      auto value = plan_->filter_predicate_->Evaluate(&current_tuple, table_info_->schema_);
+      auto value = plan_->filter_predicate_->Evaluate(&visible_tuple, table_info_->schema_);
       if (value.IsNull() || !value.GetAs<bool>()) {
         continue;
       }
     }
 
-    *tuple = current_tuple;
+    *tuple = visible_tuple;
     *rid = current_rid;
     return true;
   }

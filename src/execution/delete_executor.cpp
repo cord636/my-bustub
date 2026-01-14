@@ -12,6 +12,9 @@
 
 #include <memory>
 
+#include "common/exception.h"
+#include "concurrency/transaction_manager.h"
+#include "execution/execution_common.h"
 #include "execution/executors/delete_executor.h"
 #include "type/value_factory.h"
 
@@ -35,8 +38,24 @@ auto DeleteExecutor::Next([[maybe_unused]] Tuple *tuple, RID *rid) -> bool {
     return false;
   }
 
-  // Get all indexes for this table
-  auto indexes = exec_ctx_->GetCatalog()->GetTableIndexes(table_info_->name_);
+  auto txn = exec_ctx_->GetTransaction();
+  auto txn_mgr = exec_ctx_->GetTransactionManager();
+
+  // Helper lambda to check write-write conflict and set tainted if needed
+  auto txn_temp_ts = txn->GetTransactionTempTs();
+  auto read_ts = txn->GetReadTs();
+  auto check_conflict = [txn_temp_ts, read_ts, txn](const TupleMeta &meta, const Tuple & /*tuple*/, RID /*rid*/,
+                            std::optional<UndoLink> /*undo_link*/) -> bool {
+    if (meta.ts_ >= TXN_START_ID && meta.ts_ != txn_temp_ts) {
+      txn->SetTainted();
+      return false;
+    }
+    if (meta.ts_ < TXN_START_ID && meta.ts_ > read_ts) {
+      txn->SetTainted();
+      return false;
+    }
+    return true;
+  };
 
   int32_t delete_count = 0;
   Tuple child_tuple;
@@ -44,16 +63,58 @@ auto DeleteExecutor::Next([[maybe_unused]] Tuple *tuple, RID *rid) -> bool {
 
   // Pull tuples from child executor and delete them
   while (child_executor_->Next(&child_tuple, &child_rid)) {
-    // Mark tuple as deleted by updating its metadata
-    TupleMeta meta{0, true};
-    table_info_->table_->UpdateTupleMeta(meta, child_rid);
+    // Use atomic GetTupleAndUndoLink to get consistent state
+    auto [meta, current_tuple, undo_link] = GetTupleAndUndoLink(txn_mgr, table_info_->table_.get(), child_rid);
 
-    // Delete from all indexes
-    for (auto &index_info : indexes) {
-      auto key = child_tuple.KeyFromTuple(table_info_->schema_, index_info->key_schema_,
-                                          index_info->index_->GetKeyAttrs());
-      index_info->index_->DeleteEntry(key, child_rid, exec_ctx_->GetTransaction());
+    // Check for write-write conflict
+    if (meta.ts_ >= TXN_START_ID && meta.ts_ != txn->GetTransactionTempTs()) {
+      txn->SetTainted();
+      throw ExecutionException("Write-write conflict: tuple is being modified by another transaction");
     }
+
+    if (meta.ts_ < TXN_START_ID && meta.ts_ > txn->GetReadTs()) {
+      txn->SetTainted();
+      throw ExecutionException("Write-write conflict: tuple has been modified after our read timestamp");
+    }
+
+    bool is_self_modification = (meta.ts_ == txn->GetTransactionTempTs());
+
+    if (is_self_modification) {
+      // Self modification - check if there's an existing undo log
+      if (undo_link.has_value() && undo_link->IsValid() && undo_link->prev_txn_ == txn->GetTransactionId()) {
+        // Update existing undo log
+        auto old_log = txn->GetUndoLog(undo_link->prev_log_idx_);
+        auto updated_log = GenerateUpdatedUndoLog(&table_info_->schema_, &current_tuple, nullptr, old_log);
+        txn->ModifyUndoLog(undo_link->prev_log_idx_, updated_log);
+      }
+      // Use atomic update to mark as deleted
+      bool success = UpdateTupleAndUndoLink(txn_mgr, child_rid, undo_link, table_info_->table_.get(), txn,
+                                            TupleMeta{txn->GetTransactionTempTs(), true}, current_tuple, check_conflict);
+      if (!success) {
+        txn->SetTainted();
+        throw ExecutionException("Write-write conflict detected during atomic delete");
+      }
+    } else {
+      // First modification by this transaction
+      UndoLink prev_link = undo_link.has_value() ? *undo_link : UndoLink{};
+      auto undo_log = GenerateNewUndoLog(&table_info_->schema_, &current_tuple, nullptr, meta.ts_, prev_link);
+
+      // Append undo log to transaction
+      auto new_undo_link = txn->AppendUndoLog(undo_log);
+
+      // Use atomic update
+      bool success =
+          UpdateTupleAndUndoLink(txn_mgr, child_rid, new_undo_link, table_info_->table_.get(), txn,
+                                 TupleMeta{txn->GetTransactionTempTs(), true}, current_tuple, check_conflict);
+      if (!success) {
+        txn->SetTainted();
+        throw ExecutionException("Write-write conflict detected during atomic delete");
+      }
+
+      // Add to write set
+      txn->AppendWriteSet(plan_->GetTableOid(), child_rid);
+    }
+
     delete_count++;
   }
 

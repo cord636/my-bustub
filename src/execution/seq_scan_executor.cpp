@@ -11,6 +11,8 @@
 //===----------------------------------------------------------------------===//
 
 #include "execution/executors/seq_scan_executor.h"
+#include "concurrency/transaction_manager.h"
+#include "execution/execution_common.h"
 
 namespace bustub {
 
@@ -27,29 +29,46 @@ void SeqScanExecutor::Init() {
 }
 
 auto SeqScanExecutor::Next(Tuple *tuple, RID *rid) -> bool {
-  // Loop until we find a non-deleted tuple or reach the end
+  auto txn = exec_ctx_->GetTransaction();
+  auto txn_mgr = exec_ctx_->GetTransactionManager();
+
+  // Loop until we find a visible tuple or reach the end
   while (!table_iter_->IsEnd()) {
-    auto [meta, current_tuple] = table_iter_->GetTuple();
     auto current_rid = table_iter_->GetRID();
+    auto [meta, current_tuple] = table_iter_->GetTuple();
 
     // Move to the next tuple
     ++(*table_iter_);
 
-    // Skip deleted tuples
-    if (meta.is_deleted_) {
+    // Get the undo link for this tuple
+    auto undo_link = txn_mgr->GetUndoLink(current_rid);
+
+    // Collect undo logs to reconstruct the tuple visible to this transaction
+    auto undo_logs_opt = CollectUndoLogs(current_rid, meta, current_tuple, undo_link, txn, txn_mgr);
+
+    // If nullopt, the tuple did not exist at the transaction's read timestamp
+    if (!undo_logs_opt.has_value()) {
+      continue;
+    }
+
+    // Reconstruct the tuple
+    auto reconstructed_tuple = ReconstructTuple(&table_info_->schema_, current_tuple, meta, *undo_logs_opt);
+
+    // If nullopt, the tuple was deleted at the transaction's read timestamp
+    if (!reconstructed_tuple.has_value()) {
       continue;
     }
 
     // Apply filter predicate if present
     if (plan_->filter_predicate_ != nullptr) {
-      auto value = plan_->filter_predicate_->Evaluate(&current_tuple, table_info_->schema_);
+      auto value = plan_->filter_predicate_->Evaluate(&(*reconstructed_tuple), table_info_->schema_);
       if (value.IsNull() || !value.GetAs<bool>()) {
         continue;
       }
     }
 
     // Return the tuple
-    *tuple = current_tuple;
+    *tuple = *reconstructed_tuple;
     *rid = current_rid;
     return true;
   }
